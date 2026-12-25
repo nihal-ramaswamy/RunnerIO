@@ -2,13 +2,12 @@ package runner_api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nihal-ramaswamy/RunnerIO/internal/auth0"
 	"github.com/nihal-ramaswamy/RunnerIO/internal/constants"
-	"github.com/nihal-ramaswamy/RunnerIO/internal/dto"
 	dtoschema "github.com/nihal-ramaswamy/RunnerIO/internal/dto/schema"
 	interfaces "github.com/nihal-ramaswamy/RunnerIO/internal/interface"
 	"github.com/nihal-ramaswamy/RunnerIO/internal/utils"
@@ -27,14 +26,16 @@ import (
 type CreateRunnerGroupHandler struct {
 	ctx         context.Context
 	mongoClient *mongo.Client
+	auth0Client *auth0.Client
 	log         *zap.Logger
 
 	interfaces.HandlerInterface
 }
 
-func NewCreateRunnerGroupHandler(ctx context.Context, mongoClient *mongo.Client, log *zap.Logger) *CreateRunnerGroupHandler {
+func NewCreateRunnerGroupHandler(ctx context.Context, mongoClient *mongo.Client, auth0Client *auth0.Client, log *zap.Logger) *CreateRunnerGroupHandler {
 	return &CreateRunnerGroupHandler{
 		mongoClient: mongoClient,
+		auth0Client: auth0Client,
 		log:         log,
 		ctx:         ctx,
 	}
@@ -50,9 +51,8 @@ func (h *CreateRunnerGroupHandler) Handler() gin.HandlerFunc {
 			Group string `json:"group"`
 		}
 
-		userDataStr := c.GetHeader("userData")
-		var userData dto.UserData
-		if err := json.Unmarshal([]byte(userDataStr), &userData); err != nil {
+		userData, err := utils.GetUserData(c)
+		if err != nil {
 			c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
@@ -66,7 +66,12 @@ func (h *CreateRunnerGroupHandler) Handler() gin.HandlerFunc {
 		name := requestData.Group
 		members := []string{userData.Sub}
 		timeStamp := time.Now().UnixMilli()
-		code := utils.CreateCode(h.mongoClient, h.log)
+		code, err := utils.CreateCode(h.mongoClient)
+		if err != nil {
+			h.log.Error("Failed to make a group code", zap.Error(err))
+			c.AbortWithError(http.StatusInternalServerError, err)
+			return
+		}
 
 		data := dtoschema.RunnerGroupSchema{
 			GroupName: name,
@@ -76,7 +81,7 @@ func (h *CreateRunnerGroupHandler) Handler() gin.HandlerFunc {
 			Owner:     userData.Sub,
 		}
 
-		_, err := h.mongoClient.Database(constants.RUNNER_DATABASE).Collection(collection).InsertOne(
+		_, err = h.mongoClient.Database(constants.RUNNER_DATABASE).Collection(collection).InsertOne(
 			h.ctx,
 			data,
 		)
@@ -86,8 +91,10 @@ func (h *CreateRunnerGroupHandler) Handler() gin.HandlerFunc {
 			return
 		}
 
+		saveName(h.ctx, c, h.mongoClient, h.auth0Client, userData.Sub, h.log)
 		c.JSON(http.StatusCreated, gin.H{
 			"message": "Group created successfully",
+			"code":    code,
 		})
 	}
 }

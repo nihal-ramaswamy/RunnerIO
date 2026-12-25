@@ -7,6 +7,7 @@ import (
 	amqpconfig "github.com/nihal-ramaswamy/RunnerIO/internal/config/amqp"
 	serverconfig "github.com/nihal-ramaswamy/RunnerIO/internal/config/server"
 	fx_utils "github.com/nihal-ramaswamy/RunnerIO/internal/fx"
+	"github.com/nihal-ramaswamy/RunnerIO/internal/services"
 	"github.com/nihal-ramaswamy/RunnerIO/internal/utils"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.uber.org/fx"
@@ -23,7 +24,6 @@ func main() {
 
 		fx_utils.ConfigModule,
 		fx_utils.DBModule,
-		fx_utils.DTOModule,
 		fx_utils.MicroServicesModule,
 
 		fx.Invoke(Invoke),
@@ -31,6 +31,7 @@ func main() {
 }
 
 func Invoke(server *gin.Engine, config *serverconfig.Config, log *zap.Logger, ctx context.Context, amqpconfig *amqpconfig.AmqpConfig, mongoClient *mongo.Client) {
+	services.CreateIndexes(ctx, mongoClient, log)
 	go func() {
 		err := server.Run(config.Port)
 		if nil != err {

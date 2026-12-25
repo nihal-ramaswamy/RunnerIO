@@ -1,0 +1,254 @@
+package services
+
+import (
+	"encoding/json"
+	"math"
+	"slices"
+	"testing"
+	"time"
+
+	dtoschema "github.com/nihal-ramaswamy/RunnerIO/internal/dto/schema"
+	"go.uber.org/zap"
+)
+
+func newState(members ...string) *groupState {
+	return &groupState{
+		Group:  dtoschema.RunnerGroupSchema{GroupCode: "abc", Members: members, StartedAt: 1, EndsAt: 2},
+		Map:    groupMap{GroupCode: "abc", Used: map[string][]usedSpan{}, Lost: map[string]time.Time{}},
+		Lines:  map[string][]dtoschema.LiveLinesData{},
+		Recent: map[string][]dtoschema.LiveLinesData{},
+		Jumped: map[string]jump{},
+	}
+}
+
+// run adds the points for a runner. It returns how often the map changed.
+func (s *groupState) run(runner string, points ...[2]float64) int {
+	changes := 0
+	for _, p := range lineInMetres(points...) {
+		p.Sender = runner
+		if last := s.Lines[runner]; len(last) > 0 {
+			p.Time = last[len(last)-1].Time.Add(10 * time.Second)
+		} else if lost, ok := s.Map.Lost[runner]; ok {
+			p.Time = lost.Add(10 * time.Second)
+		}
+		if s.addPoint(p, GameConfig(), zap.NewNop()) {
+			changes++
+		}
+	}
+	return changes
+}
+
+func expectArea(t *testing.T, s *groupState, runner string, expected float64) {
+	t.Helper()
+	area := areaByRunner(s.Map.Polygons)[runner]
+	if area < expected*0.99-0.5 || area > expected*1.01+0.5 {
+		t.Errorf("Expected %v square metres for %v, got %v", expected, runner, area)
+	}
+}
+
+// expectSameAfterRestart checks that the engine gets the same lines back from MongoDB.
+func expectSameAfterRestart(t *testing.T, s *groupState, all []dtoschema.LiveLinesData) {
+	t.Helper()
+	left := segregatePointsByUser(slices.DeleteFunc(slices.Clone(all), s.Map.isGone))
+	for _, runner := range s.Group.Members {
+		if len(left[runner]) != len(s.Lines[runner]) {
+			t.Errorf("Expected %v points for %v after a restart, got %v", len(s.Lines[runner]), runner, len(left[runner]))
+		}
+	}
+}
+
+func TestAddPointClosesLoop(t *testing.T) {
+	s := newState("nihal")
+	if changes := s.run("nihal", [2]float64{0, 0}, [2]float64{50, 0}, [2]float64{50, 50}, [2]float64{0, 50}); changes != 0 {
+		t.Errorf("Expected no change before the loop closes, got %v", changes)
+	}
+	if !s.Changed {
+		t.Errorf("Expected new points to reach the cached map")
+	}
+	if changes := s.run("nihal", [2]float64{0, 0}); changes != 1 {
+		t.Errorf("Expected the last point to close the loop, got %v changes", changes)
+	}
+	expectArea(t, s, "nihal", 2500)
+
+	// The same loop must not count again
+	if changes := s.run("nihal", [2]float64{-5, 0}); changes != 0 {
+		t.Errorf("Expected no change after the loop, got %v", changes)
+	}
+}
+
+func TestAddPointCrossedTrailIsLost(t *testing.T) {
+	s := newState("nihal", "nihal1")
+	s.run("nihal1", [2]float64{0, 0}, [2]float64{50, 0}, [2]float64{50, 50}, [2]float64{0, 50})
+	all := slices.Clone(s.Lines["nihal1"])
+
+	if changes := s.run("nihal", [2]float64{25, -100}, [2]float64{25, 20}); changes != 1 {
+		t.Errorf("Expected the crossing to change the map, got %v changes", changes)
+	}
+	if len(s.Lines["nihal1"]) != 0 {
+		t.Errorf("Expected the whole trail to be lost, %v points are left", len(s.Lines["nihal1"]))
+	}
+	if len(s.Lines["nihal"]) != 2 {
+		t.Errorf("Expected the runner who crossed to keep 2 points, got %v", len(s.Lines["nihal"]))
+	}
+
+	// Going back to the start would have closed the loop
+	s.run("nihal1", [2]float64{0, 0})
+	expectArea(t, s, "nihal1", 0)
+	expectSameAfterRestart(t, s, append(append(all, s.Lines["nihal1"]...), s.Lines["nihal"]...))
+
+	// A late point from the lost trail stays lost
+	if s.addPoint(all[1], GameConfig(), zap.NewNop()) || len(s.Lines["nihal1"]) != 1 {
+		t.Errorf("Expected the late point to be ignored")
+	}
+}
+
+func TestAddPointCrossingKeepsLandAlreadyWon(t *testing.T) {
+	s := newState("nihal", "nihal1")
+	s.run("nihal1", [2]float64{0, 0}, [2]float64{50, 0}, [2]float64{50, 50}, [2]float64{0, 50}, [2]float64{0, 0})
+	s.run("nihal1", [2]float64{-50, 0}, [2]float64{-100, 0})
+	s.run("nihal", [2]float64{-75, -20}, [2]float64{-75, 20})
+
+	expectArea(t, s, "nihal1", 2500)
+	if len(s.Lines["nihal1"]) != 0 {
+		t.Errorf("Expected the new trail to be lost, %v points are left", len(s.Lines["nihal1"]))
+	}
+}
+
+func TestAddPointOneStepCanCrossAndClose(t *testing.T) {
+	s := newState("nihal", "nihal1")
+	s.run("nihal1", [2]float64{-20, 25}, [2]float64{20, 25})
+	// Starts far away, so the two are not side by side
+	s.run("nihal", [2]float64{-300, 0}, [2]float64{-200, 0}, [2]float64{-100, 0},
+		[2]float64{0, 0}, [2]float64{50, 0}, [2]float64{50, 50}, [2]float64{0, 50}, [2]float64{0, 0})
+
+	expectArea(t, s, "nihal", 2500)
+	if len(s.Lines["nihal1"]) != 0 {
+		t.Errorf("Expected the trail to be lost, %v points are left", len(s.Lines["nihal1"]))
+	}
+}
+
+func TestAddPointSentTwiceOrLate(t *testing.T) {
+	s := newState("nihal")
+	line := lineInMetres([2]float64{0, 0}, [2]float64{50, 0}, [2]float64{50, 50}, [2]float64{0, 50}, [2]float64{0, 0})
+	for _, i := range []int{0, 1, 1, 3, 2, 4} {
+		s.addPoint(line[i], GameConfig(), zap.NewNop())
+	}
+	expectArea(t, s, "nihal", 2500)
+	expectSameAfterRestart(t, s, line)
+}
+
+func TestRanking(t *testing.T) {
+	s := newState("a", "b", "c", "d")
+	s.Map.Polygons = []dtoschema.PolygonData{
+		squareLoop("b", 0, 0, 100*metre, 100*metre),
+		squareLoop("c", 0, 200*metre, 100*metre, 400*metre),
+		squareLoop("b", 0, 500*metre, 100*metre, 550*metre),
+	}
+	runners := []string{}
+	for _, score := range s.ranking() {
+		runners = append(runners, score.Runner)
+	}
+	if expected := []string{"c", "b", "a", "d"}; !slices.Equal(runners, expected) {
+		t.Errorf("Expected %v, got %v", expected, runners)
+	}
+}
+
+func TestResponseHasNoNulls(t *testing.T) {
+	data, err := json.Marshal(newState("nihal").response(time.UnixMilli(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := `{"game":{"status":"running","started_at":1,"ends_at":2,"ranking":[],"winners":[]},"polygons":[],"liveLines":[]}`
+	if string(data) != expected {
+		t.Errorf("Expected %s, got %s", expected, data)
+	}
+}
+
+// aroundSquare returns where a runner is on a 200 m square, at 4 metres per second.
+// The runner swings 3 m to both sides, like GPS does, so two runners keep crossing each other.
+func aroundSquare(swing float64) func(float64) [2]float64 {
+	return func(second float64) [2]float64 {
+		d := math.Mod(4*second, 800)
+		side := swing * 3 * math.Sin(second)
+		switch {
+		case d < 200:
+			return [2]float64{d, side}
+		case d < 400:
+			return [2]float64{200 + side, d - 200}
+		case d < 600:
+			return [2]float64{600 - d, 200 + side}
+		default:
+			return [2]float64{side, 800 - d}
+		}
+	}
+}
+
+// runTogether adds the points of both runners in the order that they arrive.
+func (s *groupState) runTogether(lines map[string][]dtoschema.LiveLinesData) {
+	points := []dtoschema.LiveLinesData{}
+	for runner, line := range lines {
+		for _, p := range line {
+			p.Sender = runner
+			points = append(points, p)
+		}
+	}
+	slices.SortStableFunc(points, func(a, b dtoschema.LiveLinesData) int { return a.Time.Compare(b.Time) })
+	for _, p := range points {
+		s.addPoint(p, GameConfig(), zap.NewNop())
+	}
+}
+
+func TestFriendsSideBySide(t *testing.T) {
+	s := newState("first", "second")
+	first := walk(0, 200, aroundSquare(1))
+	second := walk(2, 192, aroundSquare(-1)) // 2 seconds behind, and not back yet
+	s.runTogether(map[string][]dtoschema.LiveLinesData{"first": first, "second": second})
+
+	// The first one to close the loop gets the land, and the friend keeps every point
+	if len(s.Map.Lost) != 0 {
+		t.Fatalf("Expected no trail to be lost, got %v", s.Map.Lost)
+	}
+	expectArea(t, s, "first", areaInSquareMetres(dtoschema.ToPolygonData(&first)))
+	expectArea(t, s, "second", 0)
+	if len(s.Lines["second"]) != len(second) {
+		t.Errorf("Expected the friend to keep %v points, got %v", len(second), len(s.Lines["second"]))
+	}
+
+	// Then the friend closes theirs, and takes the land that both went around
+	before := areaByRunner(s.Map.Polygons)["first"]
+	rest := walk(197, 202, aroundSquare(-1))
+	s.runTogether(map[string][]dtoschema.LiveLinesData{"second": rest})
+	areas := areaByRunner(s.Map.Polygons)
+	if areas["second"] < 35000 {
+		t.Errorf("Expected the friend to win about 40000 square metres, got %v", areas["second"])
+	}
+	if areas["first"] > before*0.1 {
+		t.Errorf("Expected the first runner to keep only the edges, got %v of %v", areas["first"], before)
+	}
+}
+
+func TestCutAcrossOneOfTwoFriends(t *testing.T) {
+	s := newState("first", "second", "stranger")
+	s.runTogether(map[string][]dtoschema.LiveLinesData{
+		"first":  walk(0, 45, aroundSquare(1)),
+		"second": walk(2, 47, aroundSquare(-1)),
+		// Runs straight across the first side of the square, 60 m behind the friends
+		"stranger": walk(0, 45, func(second float64) [2]float64 { return [2]float64{100, 4 * (second - 40)} }),
+	})
+	if len(s.Lines["stranger"]) == 0 {
+		t.Errorf("Expected the stranger to keep their trail")
+	}
+	for _, friend := range []string{"first", "second"} {
+		if _, lost := s.Map.Lost[friend]; !lost {
+			t.Errorf("Expected %v to lose their trail", friend)
+		}
+	}
+}
+
+func TestLastMinute(t *testing.T) {
+	line := walk(0, 200, aroundSquare(0))
+	recent := lastMinute(line)
+	if len(recent) != 13 || !recent[0].Time.Equal(line[len(line)-13].Time) {
+		t.Errorf("Expected the last 13 points, got %v", len(recent))
+	}
+}

@@ -23,33 +23,10 @@ func getData[T dtoschema.TestGenerics](ctx context.Context, mongoClient *mongo.C
 		return nil, err
 	}
 
-	type dataStruct struct {
-		Data T `bson:"data"`
-	}
-
 	data := []T{}
 
-	for cursor.Next(ctx) {
-		var d bson.M
-		if err := cursor.Decode(&d); err != nil {
-			log.Error("Failed to decode document", zap.Error(err))
-			continue
-		}
-		log.Info("Processing document", zap.Any("data", d))
-
-		dByte, err := bson.MarshalExtJSON(d, true, true)
-		if err != nil {
-			log.Error("Failed to marshal document", zap.Error(err))
-			continue
-		}
-
-		var groupData dataStruct
-		if err := bson.UnmarshalExtJSON(dByte, true, &groupData); err != nil {
-			log.Error("Failed to unmarshal document", zap.Error(err))
-			continue
-		}
-
-		data = append(data, groupData.Data)
+	if err := cursor.All(ctx, &data); err != nil {
+		return nil, err
 	}
 
 	return data, nil
@@ -80,7 +57,10 @@ func distance(lat1 float64, lng1 float64, lat2 float64, lng2 float64) float64 {
 /*
 isCycle checks if the live lines data forms a cycle.
 
-A cycle is formed when the first and last point of the live lines data are within a distance of half a meter and the time difference is more than 10 seconds.
+A cycle is formed when all of these are true:
+ 1. The time between the first and last point is at least NumSecondsForCycle.
+ 2. The first and last point are within MetersThresholdForCycle of each other.
+ 3. At least one point is MinLoopDistanceMeters or more from the last point, so standing still is not a cycle.
 */
 func IsCycle(liveLines *[]dtoschema.LiveLinesData, runProcessorConfig *RunProcessorConfig) bool {
 	if len(*liveLines) < 2 {
@@ -90,8 +70,7 @@ func IsCycle(liveLines *[]dtoschema.LiveLinesData, runProcessorConfig *RunProces
 	firstPoint := (*liveLines)[0]
 	lastPoint := (*liveLines)[len(*liveLines)-1]
 
-	// Rule for a cycle: The first and last point should have a distance of less than half a meter and the time difference should be more than 10 seconds
-	if runProcessorConfig.DoSecondsForCycleCheck && firstPoint.Time.Sub(lastPoint.Time).Seconds() < float64(runProcessorConfig.NumSecondsForCycle)-constants.DELTA {
+	if runProcessorConfig.DoSecondsForCycleCheck && lastPoint.Time.Sub(firstPoint.Time).Seconds() < float64(runProcessorConfig.NumSecondsForCycle)-constants.DELTA {
 		return false
 	}
 
@@ -99,7 +78,11 @@ func IsCycle(liveLines *[]dtoschema.LiveLinesData, runProcessorConfig *RunProces
 		runProcessorConfig.MetersThresholdForCycle-constants.DELTA {
 		return false
 	}
-	return true
+
+	return slices.ContainsFunc(*liveLines, func(p dtoschema.LiveLinesData) bool {
+		return runProcessorConfig.DistanceFunc(p.X, p.Y, lastPoint.X, lastPoint.Y) >=
+			runProcessorConfig.MinLoopDistanceMeters-constants.DELTA
+	})
 }
 
 // Start at a random point and find the next point closest to this point. Update the start point with the new point

@@ -1,67 +1,11 @@
 package services
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
 	"slices"
 	"time"
 
-	amqpconfig "github.com/nihal-ramaswamy/RunnerIO/internal/config/amqp"
 	dtoschema "github.com/nihal-ramaswamy/RunnerIO/internal/dto/schema"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.uber.org/zap"
 )
-
-/*
-RunProcessorOnGroup reads the live lines data from the database.
-It uses the live lines data to create the polygons.
-Once it processes, it updates the polygons in the database and updates the live lines data in the database.
-It then publishes the processed data to the rabbitmq queue with the group code as the routing key.
-*/
-func RunProcessorOnGroup(
-	ctx context.Context,
-	groupCode string,
-	mongoClient *mongo.Client,
-	amqpconfig *amqpconfig.AmqpConfig,
-	log *zap.Logger) error {
-
-	liveLinesData, err := getLiveLinesDataFromMongo(ctx, mongoClient, groupCode, log)
-	if err != nil {
-		return fmt.Errorf("Failed to get live lines data from mongo: %s", err)
-	}
-
-	polygonData, err := getPolygonDataFromMongo(ctx, mongoClient, groupCode, log)
-	if err != nil {
-		return fmt.Errorf("Failed to get polygon data from mongo: %s", err)
-	}
-
-	runProcessorConfig := RunProcessorConfig{
-		DistanceFunc:            distance,
-		NumSecondsForCycle:      10,
-		DoSecondsForCycleCheck:  true,
-		MetersThresholdForCycle: 1,
-	}
-
-	finalLiveLinesData, finalPolygonData, err := processData(liveLinesData, polygonData, runProcessorConfig)
-	if err != nil {
-		return fmt.Errorf("Failed to process data: %s", err)
-	}
-
-	finalData := dtoschema.RunnerResponse{
-		Polygons:  finalPolygonData,
-		LiveLines: finalLiveLinesData,
-	}
-
-	processedDataByte, err := json.Marshal(finalData)
-	if err != nil {
-		return fmt.Errorf("Failed to marshal data: %s", err)
-	}
-
-	amqpconfig.PublishWithContext([]byte(processedDataByte), groupCode, true)
-	return nil
-
-}
 
 /*
 processData checks if the live lines data for any user forms a cycle. If it does, it adds it to the polygons array.
@@ -82,14 +26,26 @@ func processData(
 	// Step 1: Segregate the points
 	mapOfLiveLinesForEachUSer := segregatePointsByUser(liveLinesData)
 
-	// Step 2: Store users that form polygons in a separate map
-	mapOfPolygonsForEachUser := createUserPolygonsMap(mapOfLiveLinesForEachUSer, runProcessorConfig)
+	// Step 2: Find the loops that have closed
+	newLoops, _, err := closeLines(mapOfLiveLinesForEachUSer, polygonData, runProcessorConfig)
+	if err != nil {
+		return liveLinesData, polygonData, err
+	}
 
-	// Step 3: Add polygons to new polygon array. Add the existing polygons as well
-	newPolygons := addPolygonsToNewPolygonArray(polygonData, mapOfPolygonsForEachUser)
+	// Step 3: Sort them, oldest first
+	slices.SortFunc(newLoops, func(a, b dtoschema.PolygonData) int {
+		return a.Time.Compare(b.Time)
+	})
 
-	// Step 4: clean polygon data: Remove overlapping sections of older polygons. Merge polygons ran by the same user
-	newPolygons = cleanPolygons(newPolygons)
+	// Step 4: Apply each loop to the saved territory
+	newPolygons := polygonData
+	for _, loop := range newLoops {
+		var err error
+		newPolygons, err = addLoop(newPolygons, loop)
+		if err != nil {
+			return liveLinesData, polygonData, err
+		}
+	}
 
 	// TODO: Remove points from live lines data that are inside the polygons
 	newLiveLinesData := removePointsFromLiveLinesData(liveLinesData, newPolygons)

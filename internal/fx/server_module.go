@@ -10,7 +10,6 @@ import (
 	"github.com/nihal-ramaswamy/RunnerIO/internal/api"
 	amqpconfig "github.com/nihal-ramaswamy/RunnerIO/internal/config/amqp"
 	serverconfig "github.com/nihal-ramaswamy/RunnerIO/internal/config/server"
-	wsdto "github.com/nihal-ramaswamy/RunnerIO/internal/dto/ws"
 	log_middleware "github.com/nihal-ramaswamy/RunnerIO/internal/middlewares/log"
 	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -27,8 +26,6 @@ func newServerEngine(
 	mongoClient *mongo.Client,
 	ampqConfig *amqpconfig.AmqpConfig,
 	websocket *websocket.Upgrader,
-	persistAuditDataClientsMap *wsdto.PersistAuditDataManagerMap,
-	groupCodeDataClientsMap *wsdto.GroupCodeDataClientManagerMap,
 ) *gin.Engine {
 	gin.SetMode(config.GinMode)
 
@@ -36,7 +33,7 @@ func newServerEngine(
 
 	cfg := cors.DefaultConfig()
 	cfg.AllowAllOrigins = true
-	cfg.AllowMethods = []string{"POST", "GET", "PUT", "OPTIONS"}
+	cfg.AllowMethods = []string{"POST", "GET", "PUT", "DELETE", "OPTIONS"}
 	cfg.AllowHeaders = []string{"Origin", "Content-Type", "Authorization", "Accept", "User-Agent", "Cache-Control", "Pragma"}
 	cfg.ExposeHeaders = []string{"Content-Length"}
 	cfg.AllowCredentials = true
@@ -46,8 +43,7 @@ func newServerEngine(
 	server.Use(log_middleware.DefaultStructuredLogger(log))
 	server.Use(gin.Recovery())
 
-	api.NewRoutes(server, log, ctx, redisClient, mongoClient,
-		ampqConfig, websocket, persistAuditDataClientsMap, groupCodeDataClientsMap)
+	api.NewRoutes(server, log, ctx, redisClient, mongoClient, ampqConfig, websocket)
 
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {

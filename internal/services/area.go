@@ -4,31 +4,30 @@ import (
 	"context"
 	"math"
 
+	"github.com/nihal-ramaswamy/RunnerIO/internal/constants"
 	dtoschema "github.com/nihal-ramaswamy/RunnerIO/internal/dto/schema"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.uber.org/zap"
 )
 
 func AreaProcessor(ctx context.Context, groupCode string, mongoClient *mongo.Client, log *zap.Logger) (map[string]float64, error) {
-	areaForEachUser := make(map[string]float64)
+	saved, err := loadGroupMap(ctx, constants.RUNNER_POLYGON_COLLECTION, mongoClient, groupCode)
 
-	polygonData, err := getPolygonDataFromMongo(ctx, mongoClient, groupCode, log)
 	if err != nil {
 		log.Error("Failed to get polygon data from mongo", zap.Error(err))
 		return nil, err
 	}
 
-	for _, polygon := range polygonData {
-		area := getPolygonArea(polygon.Coords)
-		currentArea, ok := areaForEachUser[polygon.Runner]
-		if ok {
-			areaForEachUser[polygon.Runner] = currentArea + area
-			continue
-		}
-		areaForEachUser[polygon.Runner] = area
-	}
+	return areaByRunner(saved.Polygons), nil
+}
 
-	return areaForEachUser, nil
+// areaByRunner adds up each runner's land in square metres.
+func areaByRunner(polygons []dtoschema.PolygonData) map[string]float64 {
+	areaForEachUser := make(map[string]float64)
+	for _, polygon := range polygons {
+		areaForEachUser[polygon.Runner] += areaInSquareMetres(polygon)
+	}
+	return areaForEachUser
 }
 
 // Shoelace formula

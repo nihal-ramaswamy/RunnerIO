@@ -10,7 +10,6 @@ import (
 	runner_api "github.com/nihal-ramaswamy/RunnerIO/internal/api/runner_group"
 	runner_ws "github.com/nihal-ramaswamy/RunnerIO/internal/api/runner_ws_group"
 	amqpconfig "github.com/nihal-ramaswamy/RunnerIO/internal/config/amqp"
-	wsdto "github.com/nihal-ramaswamy/RunnerIO/internal/dto/ws"
 	interfaces "github.com/nihal-ramaswamy/RunnerIO/internal/interface"
 	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -25,14 +24,11 @@ func NewRoutes(
 	mongoClient *mongo.Client,
 	ampqconfig *amqpconfig.AmqpConfig,
 	websocket *websocket.Upgrader,
-	persistAuditDataClientsMap *wsdto.PersistAuditDataManagerMap,
-	groupCodeDataClientManagerMap *wsdto.GroupCodeDataClientManagerMap,
 ) {
 	serverGroupHandlers := []interfaces.ServerGroupInterface{
 		healthcheck_api.NewHealthCheckGroup(ctx, redisClient, log),
 		runner_api.NewRunnerGroup(ctx, redisClient, log, mongoClient, ampqconfig),
-		runner_ws.NewRunnerWsGroup(ctx, redisClient, websocket,
-			persistAuditDataClientsMap, groupCodeDataClientManagerMap, log, ampqconfig),
+		runner_ws.NewRunnerWsGroup(ctx, redisClient, websocket, mongoClient, log, ampqconfig),
 	}
 
 	for _, serverGroupHandler := range serverGroupHandlers {
@@ -57,5 +53,7 @@ func newRoute(server *gin.RouterGroup, routeHandler interfaces.HandlerInterface)
 		server.GET(routeHandler.Pattern(), middlewares...)
 	case http.MethodPost:
 		server.POST(routeHandler.Pattern(), middlewares...)
+	case http.MethodDelete:
+		server.DELETE(routeHandler.Pattern(), middlewares...)
 	}
 }

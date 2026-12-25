@@ -6,9 +6,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	amqpconfig "github.com/nihal-ramaswamy/RunnerIO/internal/config/amqp"
-	wsdto "github.com/nihal-ramaswamy/RunnerIO/internal/dto/ws"
 	interfaces "github.com/nihal-ramaswamy/RunnerIO/internal/interface"
 	"github.com/redis/go-redis/v9"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.uber.org/zap"
 
 	auth_middleware "github.com/nihal-ramaswamy/RunnerIO/internal/middlewares/auth"
@@ -33,19 +33,18 @@ func NewRunnerWsGroup(
 	ctx context.Context,
 	redisClient *redis.Client,
 	upgrader *websocket.Upgrader,
-	persistAuditDataClientsMap *wsdto.PersistAuditDataManagerMap,
-	groupCodeDataClientManagerMap *wsdto.GroupCodeDataClientManagerMap,
+	mongoClient *mongo.Client,
 	log *zap.Logger,
 	ampqconfig *amqpconfig.AmqpConfig) *RunnerWsGroup {
 	handlers := []interfaces.HandlerInterface{
-		NewPutOnQueueGroupHandler(ampqconfig, log, upgrader, persistAuditDataClientsMap),
-		NewEatProcessorQueueHandler(ampqconfig, log, upgrader, groupCodeDataClientManagerMap),
+		NewPutOnQueueGroupHandler(ctx, ampqconfig, log, upgrader, mongoClient),
+		NewEatProcessorQueueHandler(ctx, log, upgrader, redisClient, mongoClient),
 	}
 
 	return &RunnerWsGroup{
 		routeHandlers: handlers,
 		middlewares: []gin.HandlerFunc{
-			auth_middleware.UserInfoMiddleware(ctx, redisClient, log),
+			auth_middleware.TokenMiddleware(ctx, redisClient, log),
 		},
 	}
 }

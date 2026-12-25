@@ -1,7 +1,16 @@
+# Inside Docker, the apps find the others by their name. This replaces the hosts in .env
+x-hosts: &hosts
+  MONGO_HOST: mongodb
+  REDIS_HOST: runner_redis
+  REDIS_PORT: 6379
+  RABBITMQ_HOST: amqp://admin:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}@amqp/
+
+# Only the service is open to other devices. A port that starts with 127.0.0.1 can only be used on this computer
 services:
   go_runner_service:
     container_name: go_runner_service
-    image: golang
+    image: go_runner_service
+    restart: on-failure # RabbitMQ needs a few seconds before it accepts connections
     build:
       dockerfile: service.Dockerfile
     ports:
@@ -10,29 +19,37 @@ services:
       - mongo_express
       - runner_redis
       - amqp
+    env_file:
+      - ./.env
     environment:
       SERVER: service
+      <<: *hosts
   go_runner_engine:
     container_name: go_runner_engine
-    image: golang
+    image: go_runner_engine
+    restart: on-failure
     build:
       dockerfile: engine.Dockerfile
     ports:
-      - "6969:6969"
+      - "127.0.0.1:6969:6969"
     depends_on:
       - mongo_express
       - runner_redis
       - amqp
+    env_file:
+      - ./.env
     environment:
       SERVER: engine
+      <<: *hosts
   mongodb:
     image: mongo:latest
     container_name: mongodb
     restart: always
     ports:
-      - "27017:27017"
-    env_file:
-      - ./.env
+      - "127.0.0.1:27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?Set MONGO_INITDB_ROOT_USERNAME in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?Set MONGO_INITDB_ROOT_PASSWORD in .env}
     volumes:
       - mongodb_data:/data/db
   mongo_express:
@@ -40,21 +57,35 @@ services:
     container_name: mongo-express
     restart: always
     ports:
-      - "8081:8081"
-    env_file:
-      - ./.env
+      - "127.0.0.1:8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_SERVER: mongodb
+      ME_CONFIG_MONGODB_PORT: 27017
+      ME_CONFIG_MONGODB_ADMINUSERNAME: ${ME_CONFIG_MONGODB_ADMINUSERNAME}
+      ME_CONFIG_MONGODB_ADMINPASSWORD: ${ME_CONFIG_MONGODB_ADMINPASSWORD}
+      ME_CONFIG_BASICAUTH_USERNAME: ${ME_CONFIG_BASICAUTH_USERNAME:?Set ME_CONFIG_BASICAUTH_USERNAME in .env}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${ME_CONFIG_BASICAUTH_PASSWORD:?Set ME_CONFIG_BASICAUTH_PASSWORD in .env}
     depends_on:
       - mongodb
   runner_redis:
     container_name: runner_redis
     image: redis:alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
   amqp:
     container_name: rabbitmq_runner
     image: rabbitmq:4.1.1-management
+    hostname: rabbitmq_runner # RabbitMQ saves its queues under this name
+    environment:
+      # Only used the first time, when rabbitmq_data is still empty
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
 volumes:
   mongodb_data:
+  rabbitmq_data:

@@ -2,13 +2,50 @@ package services
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"time"
 
 	"github.com/nihal-ramaswamy/RunnerIO/internal/constants"
 	dtoschema "github.com/nihal-ramaswamy/RunnerIO/internal/dto/schema"
+	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.uber.org/zap"
 )
+
+// Stores all polygons for a particular group. Additionally stores a timestamp for a runner's last used point
+type groupMap struct {
+	GroupCode string                  `bson:"_id"`
+	Polygons  []dtoschema.PolygonData `bson:"polygons"`
+	Used      map[string][]usedSpan   `bson:"used"` // runner -> parts of the line that loops have used up
+	Lost      map[string]time.Time    `bson:"lost"` // runner -> their trail up to this time was lost when someone crossed it
+}
+
+func loadGroupMap(ctx context.Context, collection string, mongoClient *mongo.Client, groupCode string) (groupMap, error) {
+	coll := mongoClient.Database(constants.RUNNER_DATABASE).Collection(collection)
+	saved := groupMap{GroupCode: groupCode}
+	err := coll.FindOne(ctx, bson.M{"_id": groupCode}).Decode(&saved)
+	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+		return groupMap{}, err
+	}
+	if saved.Used == nil {
+		saved.Used = map[string][]usedSpan{} // writing to a nil map panics
+	}
+	if saved.Lost == nil {
+		saved.Lost = map[string]time.Time{}
+	}
+	return saved, nil
+}
+
+func saveGroupMap(ctx context.Context, collection string, mongoClient *mongo.Client, saved groupMap) error {
+	coll := mongoClient.Database(constants.RUNNER_DATABASE).Collection(collection)
+
+	_, err := coll.ReplaceOne(ctx,
+		bson.M{"_id": saved.GroupCode}, saved,
+		options.Replace().SetUpsert(true))
+	return err
+}
 
 func getLiveLinesDataFromMongo(ctx context.Context, mongoClient *mongo.Client, groupCode string, log *zap.Logger) ([]dtoschema.LiveLinesData, error) {
 	return getData[dtoschema.LiveLinesData](ctx, mongoClient, groupCode, log, constants.RUNNER_LIVE_LINES_COLLECTION)

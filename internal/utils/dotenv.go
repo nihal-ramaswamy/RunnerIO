@@ -22,7 +22,8 @@ func GetDotEnvVariable(key string) string {
 
 	err := godotenv.Load()
 
-	if nil != err {
+	// In Docker there is no .env file, because Docker sets the variables itself
+	if nil != err && !errors.Is(err, os.ErrNotExist) {
 		log.Panicf("Error loading .env file: %v", err)
 	}
 

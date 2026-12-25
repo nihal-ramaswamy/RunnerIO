@@ -12,7 +12,7 @@ type GroupCodeDataClient struct {
 }
 
 type GroupCodeDataClientManagerMap struct {
-	Map map[string][]*GroupCodeDataClient // groupCode -> client
+	Map map[string][]*GroupCodeDataClient // groupcode -> client
 	mu  sync.Mutex
 }
 

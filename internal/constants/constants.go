@@ -50,6 +50,38 @@ const (
 
 	MAX_GROUP_MEMBERS = 16
 
+	// How long the service waits for RabbitMQ to store a point
+	PUBLISH_TIMEOUT = 5 * time.Second
+	// The engine works out the result this long after the timer ends, so the last points are in the queue by then
+	FINISH_DELAY = PUBLISH_TIMEOUT + time.Second
+	// How often the engine updates the cached map that phones see
+	LIVE_MAP_REFRESH = 10 * time.Second
+	// How long an unused map stays in Redis, or an unused group in the memory of the engine
+	LIVE_MAP_EXPIRY   = 24 * time.Hour
+	IDLE_GROUP_EXPIRY = 30 * time.Minute
+
+	MAX_GAME_MINUTES = 24 * 60
+
+	// How far a phone's clock may be off
+	CLOCK_TOLERANCE = 10 * time.Second
+
+	// Limits for one user. Points above the limit wait, other requests get a 429
+	POINTS_PER_SECOND   = 5
+	POINTS_BURST        = 100 // for a phone that was offline for a while
+	REQUESTS_PER_SECOND = 5
+	REQUESTS_BURST      = 30
+	MAX_CONNECTIONS     = 10 // of each kind of websocket
+
+	// A websocket that does not answer a ping in this time is closed
+	PING_INTERVAL = 30 * time.Second
+	PONG_TIMEOUT  = 75 * time.Second
+
+	MAX_NAME_LENGTH = 30
+	MAX_USER_GROUPS = 50 // the newest ones are shown
+
+	// Tokens from before an account was deleted are refused for this long. Auth0 tokens last at most 30 days
+	DELETED_USER_EXPIRY = 30 * 24 * time.Hour
+
 	SERVER      = "SERVER"
 	SERVER_PORT = "SERVER_PORT"
 	SERVICE     = "service"

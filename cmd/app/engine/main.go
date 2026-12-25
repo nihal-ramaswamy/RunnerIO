@@ -10,6 +10,7 @@ import (
 	"github.com/nihal-ramaswamy/RunnerIO/internal/services"
 
 	"github.com/nihal-ramaswamy/RunnerIO/internal/utils"
+	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxevent"
@@ -25,16 +26,15 @@ func main() {
 
 		fx_utils.ConfigModule,
 		fx_utils.DBModule,
-		fx_utils.DTOModule,
 		fx_utils.MicroServicesModule,
 
 		fx.Invoke(Invoke),
 	).Run()
 }
 
-func Invoke(server *gin.Engine, config *serverconfig.Config, log *zap.Logger, ctx context.Context, amqpconfig *amqpconfig.AmqpConfig, mongoClient *mongo.Client) {
+func Invoke(server *gin.Engine, config *serverconfig.Config, log *zap.Logger, ctx context.Context, amqpconfig *amqpconfig.AmqpConfig, mongoClient *mongo.Client, redisClient *redis.Client) {
 	go func() {
 		log.Info("Starting Audit Consumer")
-		services.PersistAuditData(ctx, amqpconfig, mongoClient, log)
+		services.PersistAuditData(ctx, amqpconfig, mongoClient, redisClient, log)
 	}()
 }

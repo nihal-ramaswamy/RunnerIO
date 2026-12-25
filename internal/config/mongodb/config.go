@@ -76,7 +76,7 @@ func Connect(config *Config, log *zap.Logger) *mongo.Client {
 	// Check the connection.
 	err = client.Ping(context.Background(), nil)
 	if err != nil {
-		log.Fatal("Error pinging MongoDB", zap.Error(err), zap.String("uri", MONGO_URI))
+		log.Fatal("Error pinging MongoDB", zap.Error(err), zap.String("host", config.Host))
 	}
 
 	log.Info("Connected to MongoDB")

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	dtoschema "github.com/nihal-ramaswamy/RunnerIO/internal/dto/schema"
+	"github.com/peterstace/simplefeatures/geom"
 )
 
 func distanceForTest(lat1 float64, lng1 float64, lat2 float64, lng2 float64) float64 {
@@ -17,16 +18,6 @@ func distanceForTest(lat1 float64, lng1 float64, lat2 float64, lng2 float64) flo
 
 func getRunProcessorConfig() RunProcessorConfig {
 	return NewRunProcessorConfig(distanceForTest, false, 0, 3)
-}
-
-func sortCoordsFunc(a, b []dtoschema.CoordinateStruct) int {
-	if a[0].X < b[0].X {
-		return -1
-	}
-	if a[0].X > b[0].X {
-		return 1
-	}
-	return 0
 }
 
 func sortCoordsFunc2(a, b dtoschema.CoordinateStruct) int {
@@ -39,54 +30,45 @@ func sortCoordsFunc2(a, b dtoschema.CoordinateStruct) int {
 	return 0
 }
 
-func checkIfCoordsEqual(result, expected []dtoschema.CoordinateStruct) bool {
-	if len(result) != len(expected) {
-		return false
-	}
-	for i, resultCoord := range result {
-		expectedCoord := expected[i]
-		if resultCoord.X != expectedCoord.X || resultCoord.Y != expectedCoord.Y {
-			return false
+// landByRunner joins each runner's polygons into one shape
+func landByRunner(polygons []dtoschema.PolygonData) (map[string]geom.Geometry, error) {
+	land := make(map[string]geom.Geometry)
+	for _, polygon := range polygons {
+		var err error
+		land[polygon.Runner], err = geom.Union(land[polygon.Runner], toPolygon(polygon).AsGeometry())
+		if err != nil {
+			return nil, err
 		}
 	}
-	return true
+	return land, nil
 }
 
+// checkIfEqualPolygonData checks that every runner has the same land. The order of the corners does not matter
 func checkIfEqualPolygonData(result, expected []dtoschema.PolygonData) bool {
 	if len(result) != len(expected) {
 		fmt.Printf("Expected %v, got %v\n", len(expected), len(result))
 		return false
 	}
 
-	resultToRunnerMap := make(map[string][][]dtoschema.CoordinateStruct)
-	for _, resultPolygon := range result {
-		resultToRunnerMap[resultPolygon.Runner] = append(resultToRunnerMap[resultPolygon.Runner], resultPolygon.Coords)
+	resultLand, err := landByRunner(result)
+	if err != nil {
+		fmt.Println(err)
+		return false
 	}
-	expectedToRunnerMap := make(map[string][][]dtoschema.CoordinateStruct)
-	for _, expectedPolygon := range expected {
-		expectedToRunnerMap[expectedPolygon.Runner] = append(expectedToRunnerMap[expectedPolygon.Runner], expectedPolygon.Coords)
+	expectedLand, err := landByRunner(expected)
+	if err != nil {
+		fmt.Println(err)
+		return false
 	}
-
-	for _, resultCoords := range resultToRunnerMap {
-		slices.SortFunc(resultCoords, sortCoordsFunc)
-	}
-
-	for _, expectedCoords := range expectedToRunnerMap {
-		slices.SortFunc(expectedCoords, sortCoordsFunc)
+	if len(resultLand) != len(expectedLand) {
+		return false
 	}
 
-	for runner, resultCoords := range resultToRunnerMap {
-		expectedCoords := expectedToRunnerMap[runner]
-		if len(resultCoords) != len(expectedCoords) {
-			fmt.Printf("Expected for runner: %v %v, got %v\n", runner, len(expectedCoords), len(resultCoords))
+	for runner, land := range resultLand {
+		diff, err := geom.SymmetricDifference(land, expectedLand[runner])
+		if err != nil || diff.Area() > 1e-9 {
+			fmt.Printf("Land not matching for runner %v: expected area %v, got %v\n", runner, expectedLand[runner].Area(), land.Area())
 			return false
-		}
-		for i, resultCoord := range resultCoords {
-			expectedCoord := expectedCoords[i]
-			if !checkIfCoordsEqual(resultCoord, expectedCoord) {
-				fmt.Printf("%v coord not matching for runner %v\n", i, runner)
-				return false
-			}
 		}
 	}
 
@@ -198,8 +180,10 @@ func TestEatPolygon1(t *testing.T) {
 	expected := []dtoschema.PolygonData{
 		{Runner: "nihal", Coords: []dtoschema.CoordinateStruct{
 			{X: 4.0, Y: 0.0},
+			{X: 5.0, Y: 1.0},
 			{X: 4.0, Y: 2.0},
 			{X: 4.0, Y: 4.0},
+			{X: 5.0, Y: 5.0},
 			{X: 4.0, Y: 6.0},
 			{X: 2.0, Y: 6.0},
 			{X: 0.0, Y: 4.0},
@@ -267,12 +251,14 @@ func TestEatPolygon2(t *testing.T) {
 			{X: 10.0, Y: 4.0},
 			{X: 8.0, Y: 6.0},
 			{X: 6.0, Y: 6.0},
+			{X: 5.0, Y: 5.0},
 			{X: 4.0, Y: 6.0},
 			{X: 2.0, Y: 6.0},
 			{X: 0.0, Y: 4.0},
 			{X: 0.0, Y: 2.0},
 			{X: 2.0, Y: 0.0},
 			{X: 4.0, Y: 0.0},
+			{X: 5.0, Y: 1.0},
 		}},
 	}
 
@@ -384,8 +370,10 @@ func TestEatPolygon4(t *testing.T) {
 	expected := []dtoschema.PolygonData{
 		{Runner: "nihal", Coords: []dtoschema.CoordinateStruct{
 			{X: 4.0, Y: 0.0},
+			{X: 5.0, Y: 1.0},
 			{X: 4.0, Y: 2.0},
 			{X: 4.0, Y: 4.0},
+			{X: 5.0, Y: 5.0},
 			{X: 4.0, Y: 6.0},
 			{X: 2.0, Y: 6.0},
 			{X: 0.0, Y: 4.0},
@@ -418,7 +406,7 @@ func TestEatPolygon4(t *testing.T) {
 }
 
 // Both runners have a polygon and a live path.
-// The polygons intersect
+// The polygons share a border. Saved polygons never overlap, because each new loop cuts the older ones
 // The live paths intersect
 func TestEatPolygon5(t *testing.T) {
 	liveLinesData := []dtoschema.LiveLinesData{}
@@ -448,7 +436,7 @@ func TestEatPolygon5(t *testing.T) {
 			{X: 14.0, Y: 2.0},
 			{X: 16.0, Y: 2.0},
 			{X: 16.0, Y: 4.0},
-			{X: 16.0, Y: 6.0},
+			{X: 14.0, Y: 4.0},
 			{X: 14.0, Y: 6.0},
 			{X: 12.0, Y: 6.0},
 			{X: 10.0, Y: 6.0},
@@ -481,8 +469,10 @@ func TestEatPolygon5(t *testing.T) {
 	expected := []dtoschema.PolygonData{
 		{Runner: "nihal", Coords: []dtoschema.CoordinateStruct{
 			{X: 4.0, Y: 0.0},
+			{X: 5.0, Y: 1.0},
 			{X: 4.0, Y: 2.0},
 			{X: 4.0, Y: 4.0},
+			{X: 5.0, Y: 5.0},
 			{X: 4.0, Y: 6.0},
 			{X: 2.0, Y: 6.0},
 			{X: 0.0, Y: 4.0},
@@ -513,7 +503,9 @@ func TestEatPolygon5(t *testing.T) {
 			{X: 12.0, Y: 2.0},
 			{X: 14.0, Y: 2.0},
 			{X: 16.0, Y: 2.0},
+			{X: 16.0, Y: 4.0},
 			{X: 14.0, Y: 4.0},
+			{X: 14.0, Y: 6.0},
 			{X: 12.0, Y: 6.0},
 			{X: 10.0, Y: 6.0},
 		}},
@@ -666,11 +658,13 @@ func TestEatPolygon7(t *testing.T) {
 				{X: 5.0, Y: 0.0},
 				{X: 6.0, Y: 0.0},
 				{X: 7.0, Y: 0.0},
+				{X: 8.0, Y: 0.0},
 				{X: 8.0, Y: 1.0},
 				{X: 8.0, Y: 2.0},
 				{X: 8.0, Y: 3.0},
 				{X: 8.0, Y: 4.0},
 				{X: 8.0, Y: 5.0},
+				{X: 8.0, Y: 6.0},
 				{X: 7.0, Y: 6.0},
 				{X: 6.0, Y: 6.0},
 				{X: 5.0, Y: 6.0},
@@ -688,11 +682,13 @@ func TestEatPolygon7(t *testing.T) {
 				{X: 1.0, Y: 0.0},
 				{X: 2.0, Y: 0.0},
 				{X: 3.0, Y: 0.0},
+				{X: 4.0, Y: 0.0},
 				{X: 4.0, Y: 1.0},
 				{X: 4.0, Y: 2.0},
 				{X: 4.0, Y: 3.0},
 				{X: 4.0, Y: 4.0},
 				{X: 4.0, Y: 5.0},
+				{X: 4.0, Y: 6.0},
 				{X: 3.0, Y: 6.0},
 				{X: 2.0, Y: 6.0},
 				{X: 1.0, Y: 6.0},
@@ -828,11 +824,13 @@ func TestEatPolygon8(t *testing.T) {
 				{X: 5.0, Y: 0.0},
 				{X: 6.0, Y: 0.0},
 				{X: 7.0, Y: 0.0},
+				{X: 8.0, Y: 0.0},
 				{X: 8.0, Y: 1.0},
 				{X: 8.0, Y: 2.0},
 				{X: 8.0, Y: 3.0},
 				{X: 8.0, Y: 4.0},
 				{X: 8.0, Y: 5.0},
+				{X: 8.0, Y: 6.0},
 				{X: 7.0, Y: 6.0},
 				{X: 6.0, Y: 6.0},
 				{X: 5.0, Y: 6.0},
@@ -940,6 +938,7 @@ func TestEatPolygon9(t *testing.T) {
 		{
 			Runner: "nihal1",
 			Coords: []dtoschema.CoordinateStruct{
+				{X: 6.0, Y: 0.0},
 				{X: 7.0, Y: 0.0},
 				{X: 8.0, Y: 0.0},
 				{X: 9.0, Y: 0.0},
@@ -951,6 +950,7 @@ func TestEatPolygon9(t *testing.T) {
 				{X: 9.0, Y: 6.0},
 				{X: 8.0, Y: 6.0},
 				{X: 7.0, Y: 6.0},
+				{X: 6.0, Y: 6.0},
 				{X: 6.0, Y: 5.0},
 				{X: 6.0, Y: 4.0},
 				{X: 6.0, Y: 3.0},
@@ -1105,13 +1105,17 @@ func TestEatPolygon10(t *testing.T) {
 		{
 			Runner: "nihal1",
 			Coords: []dtoschema.CoordinateStruct{
+				{X: 6.0, Y: 0.0},
 				{X: 7.0, Y: 0.0},
+				{X: 8.0, Y: 0.0},
 				{X: 8.0, Y: 1.0},
 				{X: 8.0, Y: 2.0},
 				{X: 8.0, Y: 3.0},
 				{X: 8.0, Y: 4.0},
 				{X: 8.0, Y: 5.0},
+				{X: 8.0, Y: 6.0},
 				{X: 7.0, Y: 6.0},
+				{X: 6.0, Y: 6.0},
 				{X: 6.0, Y: 5.0},
 				{X: 6.0, Y: 4.0},
 				{X: 6.0, Y: 3.0},
@@ -1212,6 +1216,7 @@ func TestEatPolygon11(t *testing.T) {
 		{
 			Runner: "nihal1",
 			Coords: []dtoschema.CoordinateStruct{
+				{X: 6.0, Y: 0.0},
 				{X: 7.0, Y: 0.0},
 				{X: 8.0, Y: 0.0},
 				{X: 9.0, Y: 0.0},
@@ -1223,6 +1228,7 @@ func TestEatPolygon11(t *testing.T) {
 				{X: 9.0, Y: 6.0},
 				{X: 8.0, Y: 6.0},
 				{X: 7.0, Y: 6.0},
+				{X: 6.0, Y: 6.0},
 			},
 		},
 		{
@@ -1337,6 +1343,7 @@ func TestEatPolygon12(t *testing.T) {
 		{
 			Runner: "nihal",
 			Coords: []dtoschema.CoordinateStruct{
+				{X: 9.0, Y: 6.0},
 				{X: 10.0, Y: 6.0},
 				{X: 11.0, Y: 6.0},
 				{X: 12.0, Y: 6.0},
@@ -1559,4 +1566,140 @@ func TestEatPolygon14(t *testing.T) {
 		prettyPrint2("Got: ", actualLiveLineData)
 		t.Errorf("Expected %v, got %v", expectedLiveLineData, actualLiveLineData)
 	}
+}
+
+// Test if IsCycle check returns false if timestamp of first and last point is less than threshold
+func TestIsCycleNumSecondsForCycleGreaterThanPolygon(t *testing.T) {
+	liveLinesData := []dtoschema.LiveLinesData{}
+	addToLiveLinesData(&liveLinesData, 4.0, 0.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 6.0, 2.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 6.0, 4.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 4.0, 6.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 2.0, 6.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 0.0, 4.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 0.0, 2.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 2.0, 0.0, "nihal")
+
+	polygonData := []dtoschema.PolygonData{}
+
+	runnerConfig := NewRunProcessorConfig(distanceForTest, true, 3, 3)
+
+	_, actualPolygonData, err := processData(liveLinesData, polygonData, runnerConfig)
+
+	if err != nil {
+		t.Errorf("Failed to process data: %s", err)
+	}
+
+	expectedPolygonData := []dtoschema.PolygonData{}
+
+	if !checkIfEqualPolygonData(actualPolygonData, expectedPolygonData) {
+		prettyPrint("Expected: ", expectedPolygonData)
+		prettyPrint("Got: ", actualPolygonData)
+		t.Errorf("Expected %v, got %v", expectedPolygonData, actualPolygonData)
+	}
+
+}
+
+// Test if IsCycle check returns true if timestamp of first and last point is more than threshold
+func TestIsCycleNumSecondsForCycleLessThanPolygon(t *testing.T) {
+	liveLinesData := []dtoschema.LiveLinesData{}
+	addToLiveLinesData(&liveLinesData, 4.0, 0.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 6.0, 2.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 6.0, 4.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 4.0, 6.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 2.0, 6.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 0.0, 4.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 0.0, 2.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 2.0, 0.0, "nihal")
+
+	for i := range liveLinesData {
+		liveLinesData[i].Time = liveLinesData[0].Time.Add(time.Duration(i) * time.Second)
+	}
+
+	polygonData := []dtoschema.PolygonData{}
+
+	runnerConfig := NewRunProcessorConfig(distanceForTest, true, 3, 3)
+
+	_, actualPolygonData, err := processData(liveLinesData, polygonData, runnerConfig)
+
+	if err != nil {
+		t.Errorf("Failed to process data: %s", err)
+	}
+
+	expectedPolygonData := []dtoschema.PolygonData{
+		{Runner: "nihal", Coords: []dtoschema.CoordinateStruct{
+			{X: 4.0, Y: 0.0},
+			{X: 6.0, Y: 2.0},
+			{X: 6.0, Y: 4.0},
+			{X: 4.0, Y: 6.0},
+			{X: 2.0, Y: 6.0},
+			{X: 0.0, Y: 4.0},
+			{X: 0.0, Y: 2.0},
+			{X: 2.0, Y: 0.0},
+		}},
+	}
+
+	if !checkIfEqualPolygonData(actualPolygonData, expectedPolygonData) {
+		prettyPrint("Expected: ", expectedPolygonData)
+		prettyPrint("Got: ", actualPolygonData)
+		t.Errorf("Expected %v, got %v", expectedPolygonData, actualPolygonData)
+	}
+}
+
+// Test if isCycle returns false for single point
+func TestIsCycleSinglePoint(t *testing.T) {
+	liveLinesData := []dtoschema.LiveLinesData{}
+	addToLiveLinesData(&liveLinesData, 4.0, 0.0, "nihal")
+
+	polygonData := []dtoschema.PolygonData{}
+
+	runnerConfig := NewRunProcessorConfig(distanceForTest, true, 0, 3)
+
+	_, actualPolygonData, err := processData(liveLinesData, polygonData, runnerConfig)
+
+	if err != nil {
+		t.Errorf("Failed to process data: %s", err)
+	}
+
+	expectedPolygonData := []dtoschema.PolygonData{}
+
+	if !checkIfEqualPolygonData(actualPolygonData, expectedPolygonData) {
+		prettyPrint("Expected: ", expectedPolygonData)
+		prettyPrint("Got: ", actualPolygonData)
+		t.Errorf("Expected %v, got %v", expectedPolygonData, actualPolygonData)
+	}
+
+}
+
+// Test if isCycle returns false for a non closed loop crossing time threshold
+func TestIsCycleNoLoopCrossingThreshold(t *testing.T) {
+	liveLinesData := []dtoschema.LiveLinesData{}
+	addToLiveLinesData(&liveLinesData, 4.0, 0.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 5.0, 0.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 6.0, 0.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 7.0, 0.0, "nihal")
+	addToLiveLinesData(&liveLinesData, 8.0, 0.0, "nihal")
+
+	for i := range liveLinesData {
+		liveLinesData[i].Time = liveLinesData[0].Time.Add(time.Duration(i) * time.Second)
+	}
+
+	polygonData := []dtoschema.PolygonData{}
+
+	runnerConfig := NewRunProcessorConfig(distanceForTest, true, 3, 3)
+
+	_, actualPolygonData, err := processData(liveLinesData, polygonData, runnerConfig)
+
+	if err != nil {
+		t.Errorf("Failed to process data: %s", err)
+	}
+
+	expectedPolygonData := []dtoschema.PolygonData{}
+
+	if !checkIfEqualPolygonData(actualPolygonData, expectedPolygonData) {
+		prettyPrint("Expected: ", expectedPolygonData)
+		prettyPrint("Got: ", actualPolygonData)
+		t.Errorf("Expected %v, got %v", expectedPolygonData, actualPolygonData)
+	}
+
 }

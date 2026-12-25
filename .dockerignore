@@ -1,0 +1,4 @@
+# Secrets must not end up in the images. Docker Compose gives them to the apps when they start
+.env
+.git
+bin
