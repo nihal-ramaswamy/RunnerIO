@@ -38,6 +38,9 @@ func TestCrossedRunners(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			for i := range test.step {
+				test.step[i].Time = test.step[i].Time.Add(time.Minute) // after the other runner
+			}
 			lines := map[string][]dtoschema.LiveLinesData{"nihal1": trail, "nihal": test.step}
 			crossed := crossedRunners(test.step[0], test.step[1], lines, test.land)
 			if slices.Contains(crossed, "nihal1") != test.crossed {

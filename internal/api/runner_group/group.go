@@ -2,10 +2,12 @@ package runner_api
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nihal-ramaswamy/RunnerIO/internal/auth0"
 	amqpconfig "github.com/nihal-ramaswamy/RunnerIO/internal/config/amqp"
+	"github.com/nihal-ramaswamy/RunnerIO/internal/constants"
 	interfaces "github.com/nihal-ramaswamy/RunnerIO/internal/interface"
 	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -52,9 +54,16 @@ func NewRunnerGroup(
 	return &RunnerGroup{
 		routeHandlers: handlers,
 		middlewares: []gin.HandlerFunc{
+			limitBody,
 			auth_middleware.TokenMiddleware(ctx, redisClient, log),
 		},
 	}
+}
+
+// limitBody makes reading a request fail if it is far larger than the app ever sends.
+func limitBody(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, constants.MAX_BODY_BYTES)
+	c.Next()
 }
 
 func (*RunnerGroup) AuthRequired() bool {

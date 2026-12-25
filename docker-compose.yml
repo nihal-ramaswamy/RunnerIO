@@ -10,7 +10,7 @@ services:
   go_runner_service:
     container_name: go_runner_service
     image: go_runner_service
-    restart: on-failure # RabbitMQ needs a few seconds before it accepts connections
+    restart: unless-stopped # Also when RabbitMQ is not ready yet, and after the computer restarts
     build:
       dockerfile: service.Dockerfile
     ports:
@@ -27,7 +27,7 @@ services:
   go_runner_engine:
     container_name: go_runner_engine
     image: go_runner_engine
-    restart: on-failure
+    restart: unless-stopped
     build:
       dockerfile: engine.Dockerfile
     ports:
@@ -70,12 +70,14 @@ services:
   runner_redis:
     container_name: runner_redis
     image: redis:alpine
+    restart: unless-stopped
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
     ports:
       - "127.0.0.1:6379:6379"
   amqp:
     container_name: rabbitmq_runner
     image: rabbitmq:4.1.1-management
+    restart: unless-stopped
     hostname: rabbitmq_runner # RabbitMQ saves its queues under this name
     environment:
       # Only used the first time, when rabbitmq_data is still empty

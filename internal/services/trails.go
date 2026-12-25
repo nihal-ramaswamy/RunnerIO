@@ -11,6 +11,7 @@ import (
 
 // crossedRunners returns the runners whose unfinished trail is crossed by the step from a to b.
 // The part of a line that is inside the runner's own land is not a trail, so crossing it does nothing.
+// Neither does crossing a part that is newer than b. The runner of b was there first, and b only arrived late.
 func crossedRunners(
 	a, b dtoschema.LiveLinesData,
 	lines map[string][]dtoschema.LiveLinesData,
@@ -23,7 +24,7 @@ func crossedRunners(
 		if runner == b.Sender {
 			continue
 		}
-		for i := 1; i < len(line); i++ {
+		for i := 1; i < len(line) && !line[i].Time.After(b.Time); i++ {
 			at, ok := crossing(toXY(a), toXY(b), toXY(line[i-1]), toXY(line[i]))
 			if ok && !isOwnLand(at, runner, polygons) {
 				crossed = append(crossed, runner)
@@ -72,11 +73,11 @@ func isOwnLand(at geom.XY, runner string, polygons []dtoschema.PolygonData) bool
 	return false
 }
 
-// lastMinute drops the points that are more than a minute older than the last one.
-func lastMinute(line []dtoschema.LiveLinesData) []dtoschema.LiveLinesData {
+// recentPoints drops the points that are more than RECENT_MINUTES older than the last one.
+func recentPoints(line []dtoschema.LiveLinesData) []dtoschema.LiveLinesData {
 	last := line[len(line)-1].Time
 	first := slices.IndexFunc(line, func(p dtoschema.LiveLinesData) bool {
-		return last.Sub(p.Time) <= time.Minute
+		return last.Sub(p.Time) <= constants.RECENT_MINUTES*time.Minute
 	})
 	return line[first:]
 }

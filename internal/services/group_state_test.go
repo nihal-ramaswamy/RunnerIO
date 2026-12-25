@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nihal-ramaswamy/RunnerIO/internal/constants"
 	dtoschema "github.com/nihal-ramaswamy/RunnerIO/internal/dto/schema"
 	"go.uber.org/zap"
 )
@@ -18,18 +19,19 @@ func newState(members ...string) *groupState {
 		Lines:  map[string][]dtoschema.LiveLinesData{},
 		Recent: map[string][]dtoschema.LiveLinesData{},
 		Jumped: map[string]jump{},
+		Grids:  map[string]*lineGrid{},
 	}
 }
 
-// run adds the points for a runner. It returns how often the map changed.
+// run adds the points for a runner, after everything that is already there. It returns how often the map changed.
 func (s *groupState) run(runner string, points ...[2]float64) int {
 	changes := 0
 	for _, p := range lineInMetres(points...) {
 		p.Sender = runner
-		if last := s.Lines[runner]; len(last) > 0 {
-			p.Time = last[len(last)-1].Time.Add(10 * time.Second)
-		} else if lost, ok := s.Map.Lost[runner]; ok {
-			p.Time = lost.Add(10 * time.Second)
+		for _, recent := range s.Recent {
+			if next := recent[len(recent)-1].Time.Add(10 * time.Second); next.After(p.Time) {
+				p.Time = next
+			}
 		}
 		if s.addPoint(p, GameConfig(), zap.NewNop()) {
 			changes++
@@ -106,7 +108,8 @@ func TestAddPointCrossingKeepsLandAlreadyWon(t *testing.T) {
 	s := newState("nihal", "nihal1")
 	s.run("nihal1", [2]float64{0, 0}, [2]float64{50, 0}, [2]float64{50, 50}, [2]float64{0, 50}, [2]float64{0, 0})
 	s.run("nihal1", [2]float64{-50, 0}, [2]float64{-100, 0})
-	s.run("nihal", [2]float64{-75, -20}, [2]float64{-75, 20})
+	// Starts far away, so the two are not side by side
+	s.run("nihal", [2]float64{-75, -300}, [2]float64{-75, -200}, [2]float64{-75, -100}, [2]float64{-75, 20})
 
 	expectArea(t, s, "nihal1", 2500)
 	if len(s.Lines["nihal1"]) != 0 {
@@ -245,10 +248,95 @@ func TestCutAcrossOneOfTwoFriends(t *testing.T) {
 	}
 }
 
-func TestLastMinute(t *testing.T) {
-	line := walk(0, 200, aroundSquare(0))
-	recent := lastMinute(line)
-	if len(recent) != 13 || !recent[0].Time.Equal(line[len(line)-13].Time) {
-		t.Errorf("Expected the last 13 points, got %v", len(recent))
+func TestRecentPoints(t *testing.T) {
+	line := walk(0, 2000, aroundSquare(0))
+	recent := recentPoints(line)
+	const expected = constants.RECENT_MINUTES*60/5 + 1 // a point every 5 seconds
+	if len(recent) != expected || !recent[0].Time.Equal(line[len(line)-expected].Time) {
+		t.Errorf("Expected the last %v points, got %v", expected, len(recent))
+	}
+}
+
+// addAll adds the points of a runner in the order that they are given.
+func (s *groupState) addAll(runner string, line []dtoschema.LiveLinesData) {
+	for _, p := range line {
+		p.Sender = runner
+		s.addPoint(p, GameConfig(), zap.NewNop())
+	}
+}
+
+// Issue 27: the points of a phone that was offline arrive after those of a friend who ran later
+func TestLatePointsWipeNothingNewer(t *testing.T) {
+	north := func(from float64) func(float64) [2]float64 {
+		return func(second float64) [2]float64 { return [2]float64{0, 3 * (second - from)} }
+	}
+	east := func(from float64) func(float64) [2]float64 {
+		return func(second float64) [2]float64 { return [2]float64{3 * (second - from), 0} }
+	}
+	tests := []struct {
+		name                      string
+		offlineAt, friendAt       float64 // when each of them was at the place where the lines cross
+		phoneWorks                bool
+		offlineLoses, friendLoses bool
+	}{
+		{"nobody is offline and the friend crosses last", 100, 202, true, true, false},
+		{"nobody is offline and the friend crosses first", 202, 100, true, false, true},
+		{"offline, and the friend crosses last", 100, 202, false, false, false},
+		{"offline, and the friend crosses first", 202, 100, false, false, true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			s := newState("offline", "friend")
+			line, friend := walk(0, 400, north(test.offlineAt)), walk(0, 400, east(test.friendAt))
+			if test.phoneWorks {
+				s.runTogether(map[string][]dtoschema.LiveLinesData{"offline": line, "friend": friend})
+			} else {
+				s.addAll("offline", line[:10])
+				s.addAll("friend", friend)
+				s.addAll("offline", line[10:])
+			}
+			if _, lost := s.Map.Lost["offline"]; lost != test.offlineLoses {
+				t.Errorf("Expected the offline runner to lose their trail: %v, got %v", test.offlineLoses, lost)
+			}
+			if !test.offlineLoses && len(s.Lines["offline"]) != len(line) {
+				t.Errorf("Expected the offline runner to keep all %v points, got %v", len(line), len(s.Lines["offline"]))
+			}
+			if _, lost := s.Map.Lost["friend"]; lost != test.friendLoses {
+				t.Errorf("Expected the friend to lose their trail: %v, got %v", test.friendLoses, lost)
+			}
+			if !test.friendLoses && len(s.Lines["friend"]) != len(friend) {
+				t.Errorf("Expected the friend to keep all %v points, got %v", len(friend), len(s.Lines["friend"]))
+			}
+			// The friend really was crossed, but only loses what was there at that time
+			if test.friendLoses && (len(s.Lines["friend"]) == 0 || !s.Lines["friend"][0].Time.After(line[int(test.offlineAt)/5].Time)) {
+				t.Errorf("Expected the friend to keep only what they ran after the crossing, got %v points", len(s.Lines["friend"]))
+			}
+			all := []dtoschema.LiveLinesData{}
+			for runner, points := range map[string][]dtoschema.LiveLinesData{"offline": line, "friend": friend} {
+				for _, p := range points {
+					p.Sender = runner
+					all = append(all, p)
+				}
+			}
+			expectSameAfterRestart(t, s, all)
+		})
+	}
+}
+
+// Issue 27: friends who run together both keep their trail, also if one of them has no signal for a while
+func TestFriendsSideBySideOffline(t *testing.T) {
+	straight := func(swing float64) func(float64) [2]float64 {
+		return func(second float64) [2]float64 { return [2]float64{3 * second, swing * math.Sin(second)} }
+	}
+	for _, minutes := range []int{1, 2, 5, 14, 30} {
+		s := newState("offline", "friend")
+		end := 60 + minutes*60
+		line, friend := walk(1, end, straight(3)), walk(0, end, straight(-3))
+		s.addAll("offline", line[:12])
+		s.addAll("friend", friend)
+		s.addAll("offline", line[12:])
+		if len(s.Map.Lost) != 0 || len(s.Lines["offline"]) != len(line) || len(s.Lines["friend"]) != len(friend) {
+			t.Errorf("Expected both to keep their trail after %v minutes offline, but lost %v", minutes, s.Map.Lost)
+		}
 	}
 }

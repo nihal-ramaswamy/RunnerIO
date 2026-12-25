@@ -2,8 +2,10 @@ package runner_api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nihal-ramaswamy/RunnerIO/internal/auth0"
@@ -20,7 +22,7 @@ import (
 // @Tags Runner Group
 // @Produce json
 // @Success 200 {object} {message: "Group created successfully"}
-// @Failure 400 {object} dto.ErrorResponse
+// @Failure 400 {object} dto.ErrorMessage "The name is longer than 30 characters"
 // @Router /runner/createRunnerGroup/ [post]
 // @Body {object} {group: string}
 type CreateRunnerGroupHandler struct {
@@ -58,7 +60,12 @@ func (h *CreateRunnerGroupHandler) Handler() gin.HandlerFunc {
 		}
 
 		if err := c.ShouldBindJSON(&requestData); err != nil {
-			c.AbortWithError(http.StatusBadRequest, err)
+			utils.AbortWithMessage(c, http.StatusBadRequest, "Incorrect request format")
+			return
+		}
+		if utf8.RuneCountInString(requestData.Group) > constants.MAX_NAME_LENGTH {
+			utils.AbortWithMessage(c, http.StatusBadRequest,
+				fmt.Sprintf("A group name can have at most %d characters", constants.MAX_NAME_LENGTH))
 			return
 		}
 

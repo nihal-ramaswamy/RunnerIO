@@ -20,7 +20,10 @@ type groupState struct {
 	Map   groupMap
 	Lines map[string][]dtoschema.LiveLinesData // runner -> points that are not used or lost, oldest first
 
-	// runner -> where they were in the last minute, also if those points are used or lost
+	// runner -> the grid of their line, or nothing if it must be made again because the line changed
+	Grids map[string]*lineGrid
+
+	// runner -> where they were in the last RECENT_MINUTES, also if those points are used or lost
 	Recent map[string][]dtoschema.LiveLinesData
 	// runner -> the ignored points since they jumped to a new place
 	Jumped map[string]jump
@@ -40,10 +43,10 @@ func loadGroupState(ctx context.Context, mongoClient *mongo.Client, group dtosch
 	}
 	recent := segregatePointsByUser(points)
 	for runner, line := range recent {
-		recent[runner] = slices.Clone(lastMinute(line)) // so the older points can be freed
+		recent[runner] = slices.Clone(recentPoints(line)) // so the older points can be freed
 	}
 	points = slices.DeleteFunc(points, saved.isGone)
-	return &groupState{Group: group, Map: saved, Lines: segregatePointsByUser(points), Recent: recent, Jumped: map[string]jump{}}, nil
+	return &groupState{Group: group, Map: saved, Lines: segregatePointsByUser(points), Grids: map[string]*lineGrid{}, Recent: recent, Jumped: map[string]jump{}}, nil
 }
 
 // isGone checks if a loop has used the point up, or if it was part of a trail that was lost.
@@ -57,6 +60,7 @@ func (m *groupMap) isGone(p dtoschema.LiveLinesData) bool {
 /*
 addPoint adds a runner's newest point.
  1. Anyone whose unfinished trail the runner has just crossed loses that trail, unless the two are side by side.
+    Points of a phone that was offline arrive late. They only cross what was already there at that time.
  2. If the runner has closed a loop, the land inside it is theirs.
 
 It returns true if the map has changed and must be saved.
@@ -64,7 +68,7 @@ It returns true if the map has changed and must be saved.
 func (s *groupState) addPoint(point dtoschema.LiveLinesData, config RunProcessorConfig, log *zap.Logger) bool {
 	runner := point.Sender
 	if recent := s.Recent[runner]; len(recent) == 0 || point.Time.After(recent[len(recent)-1].Time) {
-		s.Recent[runner] = lastMinute(append(recent, point))
+		s.Recent[runner] = recentPoints(append(recent, point))
 	}
 	if s.Map.isGone(point) {
 		return false
@@ -80,8 +84,14 @@ func (s *groupState) addPoint(point dtoschema.LiveLinesData, config RunProcessor
 	if at > 0 && line[at-1].Time.Equal(point.Time) {
 		at--
 	} else {
+		atEnd := at == len(line)
 		line = slices.Insert(line, at, point)
-		s.Lines[runner] = line
+		if grid, ok := s.Grids[runner]; ok && atEnd {
+			s.Lines[runner] = line
+			grid.add(point)
+		} else {
+			s.setLine(runner, line)
+		}
 	}
 	s.Changed = true
 
@@ -91,33 +101,62 @@ func (s *groupState) addPoint(point dtoschema.LiveLinesData, config RunProcessor
 			if sideBySide(s.Recent[runner], s.Recent[other], point.Time, config) {
 				continue // GPS is not exact, so the lines of friends who run together keep crossing
 			}
-			trail := s.Lines[other]
-			s.Map.Lost[other] = trail[len(trail)-1].Time
-			delete(s.Lines, other)
+			if s.Recent[other][0].Time.After(point.Time) {
+				continue // so late that nobody knows if the two were side by side
+			}
+			s.loseTrail(other, point.Time)
 			log.Info("Trail was crossed", zap.String("runner", other), zap.String("by", runner))
 			mapChanged = true
 		}
 	}
 
 	// Only this runner has moved, so only this runner can have closed a loop
-	_, closed, err := closeLines(map[string][]dtoschema.LiveLinesData{runner: line}, s.Map.Polygons, config)
+	if len(line) < 2 {
+		return mapChanged
+	}
+	if s.Grids[runner] == nil {
+		s.Grids[runner] = newLineGrid(line, config)
+	}
+	loops, span, err := closeLine(line, s.Grids[runner], s.Map.Polygons, config)
 	if err != nil {
 		log.Error("Failed to find loops", zap.Error(err))
 	}
-	span, ok := closed[runner]
-	if !ok {
+	if err != nil || len(loops) == 0 {
 		return s.trimLine(runner) || mapChanged
 	}
 
-	_, polygons, err := processData(line, s.Map.Polygons, config)
+	polygons, err := addLoops(s.Map.Polygons, loops)
 	if err != nil {
 		log.Error("Skipping a loop that could not be processed", zap.Error(err))
 	} else {
 		s.Map.Polygons = polygons
 	}
 	s.Map.Used[runner] = addSpan(s.Map.Used[runner], span)
-	s.Lines[runner] = slices.DeleteFunc(line, s.Map.isGone)
+	s.setLine(runner, slices.DeleteFunc(line, s.Map.isGone))
 	return true
+}
+
+// setLine replaces a line. Its grid is made again when it is needed.
+func (s *groupState) setLine(runner string, line []dtoschema.LiveLinesData) {
+	delete(s.Grids, runner)
+	if len(line) == 0 {
+		delete(s.Lines, runner)
+		return
+	}
+	s.Lines[runner] = line
+}
+
+// loseTrail drops the trail of a runner up to the given time. What they ran after that is a new trail.
+func (s *groupState) loseTrail(runner string, until time.Time) {
+	line := s.Lines[runner]
+	left := slices.IndexFunc(line, func(p dtoschema.LiveLinesData) bool { return p.Time.After(until) })
+	if left == -1 {
+		s.Map.Lost[runner] = line[len(line)-1].Time
+		s.setLine(runner, nil)
+		return
+	}
+	s.Map.Lost[runner] = line[left-1].Time
+	s.setLine(runner, slices.Clone(line[left:]))
 }
 
 // ranking returns every member of the group, largest area first.

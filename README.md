@@ -24,9 +24,9 @@ Every request needs an `Authorization: Bearer <token>` header. The phone must as
 | Change my name | `POST /runner/me` with `{"name": "Sam"}`, at most 30 characters |
 | My groups, newest first | `GET /runner/groups` |
 | Delete my account | `DELETE /runner/me` |
-| Make a group | `POST /runner/createRunnerGroup` with `{"group": "name"}` |
-| Join it | `GET /runner/joinRunnerGroup/:groupcode` |
-| Start the timer (owner only) | `POST /runner/startGame/:groupcode` with `{"minutes": 30}` |
+| Make a group | `POST /runner/createRunnerGroup` with `{"group": "name"}`, at most 30 characters |
+| Join it | `GET /runner/joinRunnerGroup/:groupcode`, at most 16 members |
+| Start the timer (owner only) | `POST /runner/startGame/:groupcode` with `{"minutes": 30}`, at most 120 |
 | Send points | websocket `/ws/putOnQueueGroup/` |
 | See the live map | websocket `/ws/eatProcessorQueue/:groupcode` |
 | Area of each runner | `GET /runner/area/:groupcode` |
@@ -46,6 +46,8 @@ The live map comes from a cache that is updated every 10 seconds. A phone gets t
 The status goes from `waiting` to `running`, `finishing` and `finished`. The ranking is final when it is `finished`, a few seconds after the timer ends.
 
 Crossing someone's unfinished trail wipes that trail. This does not count while two runners are side by side, which means at most 50 m apart both now and 30 seconds ago.
+
+A phone that was offline must send its saved points oldest first. They only cross trails that were already there when they were run, and the runner keeps them, even if someone crossed that path in the meantime.
 
 ### Deleting an account
 `DELETE /runner/me` deletes the login in Auth0, and then the name, points and land of the user. It cannot be undone. In old results the user becomes `deleted-user`. Their groups go to the member who joined first after them, and groups without members are deleted.

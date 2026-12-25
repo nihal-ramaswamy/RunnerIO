@@ -60,7 +60,7 @@ const (
 	LIVE_MAP_EXPIRY   = 24 * time.Hour
 	IDLE_GROUP_EXPIRY = 30 * time.Minute
 
-	MAX_GAME_MINUTES = 24 * 60
+	MAX_GAME_MINUTES = 2 * 60
 
 	// How far a phone's clock may be off
 	CLOCK_TOLERANCE = 10 * time.Second
@@ -71,12 +71,13 @@ const (
 	REQUESTS_PER_SECOND = 5
 	REQUESTS_BURST      = 30
 	MAX_CONNECTIONS     = 10 // of each kind of websocket
+	MAX_BODY_BYTES      = 4096
 
 	// A websocket that does not answer a ping in this time is closed
 	PING_INTERVAL = 30 * time.Second
 	PONG_TIMEOUT  = 75 * time.Second
 
-	MAX_NAME_LENGTH = 30
+	MAX_NAME_LENGTH = 30 // of a user or a group, in characters
 	MAX_USER_GROUPS = 50 // the newest ones are shown
 
 	// Tokens from before an account was deleted are refused for this long. Auth0 tokens last at most 30 days

@@ -77,6 +77,35 @@ func TestNamesAndGroups(t *testing.T) {
 	}
 }
 
+// Issue 29: long group names and huge requests are refused
+func TestGroupNameLimit(t *testing.T) {
+	newGame(t)
+	tests := []struct {
+		name, body string
+		expected   int
+	}{
+		{"30 letters", `{"group":"` + strings.Repeat("a", 30) + `"}`, http.StatusCreated},
+		{"31 letters", `{"group":"` + strings.Repeat("a", 31) + `"}`, http.StatusBadRequest},
+		{"30 accents", `{"group":"` + strings.Repeat("é", 30) + `"}`, http.StatusCreated},
+		{"30 emoji", `{"group":"` + strings.Repeat("🏃", 30) + `"}`, http.StatusCreated},
+		{"31 emoji", `{"group":"` + strings.Repeat("🏃", 31) + `"}`, http.StatusBadRequest},
+		{"a huge request", `{"group":"` + strings.Repeat("a", 5_000_000) + `"}`, http.StatusBadRequest},
+		{"a short name in a huge request", `{"group":"a","other":"` + strings.Repeat("a", 5_000_000) + `"}`, http.StatusBadRequest},
+		{"not json", `group`, http.StatusBadRequest},
+	}
+	owner := newUser("sam")
+	for _, test := range tests {
+		var answer struct{ Code, Message string }
+		status := (&game{t: t, url: server.URL}).call(owner, http.MethodPost, "/runner/createRunnerGroup", test.body, &answer)
+		if status != test.expected || answer.Message == "" {
+			t.Errorf("%v: expected %v and a message, got %v and %q", test.name, test.expected, status, answer.Message)
+		}
+		if answer.Code != "" {
+			(&game{t: t, mongo: mongoC, redis: redisC, code: answer.Code}).delete()
+		}
+	}
+}
+
 // Joining works when Auth0 has had enough. The name comes later.
 func TestNameWhenAuth0IsBusy(t *testing.T) {
 	g := newGame(t, "auth0|busy")

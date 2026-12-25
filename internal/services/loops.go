@@ -42,31 +42,45 @@ func closeLines(
 		if len(line) < 2 {
 			continue
 		}
-		last := line[len(line)-1]
-
-		// Back at an earlier point of the line, or back at the runner's own land
-		if loop, ok := findLoop(line, config); ok {
-			loops = append(loops, dtoschema.ToPolygonData(&loop))
-			used[runner] = usedSpan{From: loop[0].Time, To: last.Time}
-			continue
-		}
-		found, start, err := homeLoops(line, polygons, config)
+		found, span, err := closeLine(line, nil, polygons, config)
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(found) == 0 {
-			continue
+		if len(found) > 0 {
+			loops = append(loops, found...)
+			used[runner] = span
 		}
-		loops = append(loops, found...)
-		used[runner] = usedSpan{From: start.Time, To: last.Time}
 	}
 	return loops, used, nil
 }
 
-// findLoop checks if the newest point is back at any earlier point of the line.
-func findLoop(line []dtoschema.LiveLinesData, config RunProcessorConfig) ([]dtoschema.LiveLinesData, bool) {
+// closeLine does the same for one line of at least 2 points. The grid of that line makes it quick, and may be nil.
+func closeLine(
+	line []dtoschema.LiveLinesData,
+	grid *lineGrid,
+	polygons []dtoschema.PolygonData,
+	config RunProcessorConfig) ([]dtoschema.PolygonData, usedSpan, error) {
 	last := line[len(line)-1]
-	for i := range line {
+	// Back at an earlier point of the line, or back at the runner's own land
+	if loop, ok := findLoop(line, grid, config); ok {
+		return []dtoschema.PolygonData{dtoschema.ToPolygonData(&loop)}, usedSpan{From: loop[0].Time, To: last.Time}, nil
+	}
+	found, start, err := homeLoops(line, polygons, config)
+	return found, usedSpan{From: start.Time, To: last.Time}, err
+}
+
+// findLoop checks if the newest point is back at any earlier point of the line.
+func findLoop(line []dtoschema.LiveLinesData, grid *lineGrid, config RunProcessorConfig) ([]dtoschema.LiveLinesData, bool) {
+	last := line[len(line)-1]
+	starts := []int{}
+	if grid != nil {
+		starts = grid.loopStarts()
+	} else {
+		for i := range line {
+			starts = append(starts, i)
+		}
+	}
+	for _, i := range starts {
 		if config.DistanceFunc(line[i].X, line[i].Y, last.X, last.Y) > config.MetersThresholdForCycle {
 			continue
 		}

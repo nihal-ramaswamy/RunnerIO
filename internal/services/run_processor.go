@@ -38,13 +38,9 @@ func processData(
 	})
 
 	// Step 4: Apply each loop to the saved territory
-	newPolygons := polygonData
-	for _, loop := range newLoops {
-		var err error
-		newPolygons, err = addLoop(newPolygons, loop)
-		if err != nil {
-			return liveLinesData, polygonData, err
-		}
+	newPolygons, err := addLoops(polygonData, newLoops)
+	if err != nil {
+		return liveLinesData, polygonData, err
 	}
 
 	// TODO: Remove points from live lines data that are inside the polygons

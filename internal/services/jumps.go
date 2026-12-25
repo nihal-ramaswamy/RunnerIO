@@ -53,7 +53,7 @@ func (s *groupState) accepts(point dtoschema.LiveLinesData, config RunProcessorC
 	}
 
 	s.Map.Lost[runner] = recent[len(recent)-1].Time
-	delete(s.Lines, runner)
+	s.setLine(runner, nil)
 	delete(s.Recent, runner)
 	delete(s.Jumped, runner)
 	return true, true
@@ -75,6 +75,6 @@ func (s *groupState) trimLine(runner string) bool {
 	// Drop some more, so this does not happen again for the next point
 	drop := len(line) - constants.MAX_LINE_POINTS*9/10
 	s.Map.Lost[runner] = line[drop-1].Time
-	s.Lines[runner] = slices.Clone(line[drop:])
+	s.setLine(runner, slices.Clone(line[drop:]))
 	return true
 }

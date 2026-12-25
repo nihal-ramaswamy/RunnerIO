@@ -302,7 +302,7 @@ func TestJoinAtTheSameMoment(t *testing.T) {
 // Issue 5: only the owner starts the game, once, and nobody joins after that
 func TestStartGame(t *testing.T) {
 	g := newGame(t, "runner")
-	for _, body := range []string{"", `{"minutes":0}`, `{"minutes":-5}`, `{"minutes":1441}`} {
+	for _, body := range []string{"", `{"minutes":0}`, `{"minutes":-5}`, `{"minutes":121}`} {
 		if status := g.call("owner", http.MethodPost, "/runner/startGame/"+g.code, body, nil); status != http.StatusBadRequest {
 			t.Errorf("Expected 400 for %q, got %v", body, status)
 		}

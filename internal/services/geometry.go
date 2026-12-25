@@ -120,12 +120,27 @@ func addLoop(polygons []dtoschema.PolygonData, loop dtoschema.PolygonData) ([]dt
 	return append(result, toPolygonData(merged, loop)...), nil
 }
 
+// addLoops does the same for more loops, the oldest first.
+func addLoops(polygons, loops []dtoschema.PolygonData) ([]dtoschema.PolygonData, error) {
+	for _, loop := range loops {
+		var err error
+		polygons, err = addLoop(polygons, loop)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return polygons, nil
+}
+
 // areaInSquareMetres treats X as latitude and Y as longitude.
 func areaInSquareMetres(p dtoschema.PolygonData) float64 {
-	return toPolygon(p).Area(geom.WithTransform(func(c geom.XY) geom.XY {
-		return geom.XY{
-			X: earthRadius * c.Y * math.Pi / 180,
-			Y: earthRadius * math.Sin(c.X*math.Pi/180),
-		}
-	}))
+	return toPolygon(p).Area(geom.WithTransform(equalArea))
+}
+
+// equalArea returns a point in metres, on a map that is out of shape but where every area is right.
+func equalArea(c geom.XY) geom.XY {
+	return geom.XY{
+		X: earthRadius * c.Y * math.Pi / 180,
+		Y: earthRadius * math.Sin(c.X*math.Pi/180),
+	}
 }
